@@ -1,0 +1,24 @@
+{
+  "name": "vaultmark-backend",
+  "version": "1.0.0",
+  "description": "VaultMark Backend API",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "worker:protect": "node src/workers/protectWorker.js",
+    "worker:detect": "node src/workers/detectWorker.js"
+  },
+  "dependencies": {
+    "fastify": "^4.26.0",
+    "@fastify/multipart": "^8.1.0",
+    "@fastify/static": "^7.0.4",
+    "@fastify/cors": "^9.0.1",
+    "bullmq": "^5.4.2",
+    "ioredis": "^5.3.2",
+    "sharp": "^0.33.3",
+    "fluent-ffmpeg": "^2.1.3",
+    "pg": "^8.11.5",
+    "uuid": "^9.0.1",
+    "dotenv": "^16.4.5"
+  }
+}

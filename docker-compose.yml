@@ -1,0 +1,59 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: vaultmark
+      POSTGRES_USER: vaultmark
+      POSTGRES_PASSWORD: vaultmark
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/src/db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    networks:
+      - vaultmark-network
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - vaultmark-network
+
+  backend:
+    build:
+      context: ./backend
+    ports:
+      - "3001:3001"
+    environment:
+      DATABASE_URL: postgresql://vaultmark:vaultmark@postgres:5432/vaultmark
+      REDIS_URL: redis://redis:6379
+      PORT: 3001
+    depends_on:
+      - postgres
+      - redis
+    volumes:
+      - ./uploads:/usr/src/app/uploads
+    networks:
+      - vaultmark-network
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3001
+    depends_on:
+      - backend
+    networks:
+      - vaultmark-network
+
+networks:
+  vaultmark-network:
+    driver: bridge
+
+volumes:
+  pgdata:
