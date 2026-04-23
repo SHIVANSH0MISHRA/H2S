@@ -1,10 +1,27 @@
+require('dotenv').config();
+
 const fastify = require('fastify')({ logger: true });
 const fastifyMultipart = require('@fastify/multipart');
 const fastifyCors = require('@fastify/cors');
 const fastifyStatic = require('@fastify/static');
 const path = require('path');
+const fs = require('fs');
 const db = require('./db/client');
-require('dotenv').config();
+
+// ── Fix 1: Validate required environment variables ────────────────────────────
+const REQUIRED_ENV = ['DATABASE_URL', 'REDIS_URL'];
+const missingEnv = REQUIRED_ENV.filter(k => !process.env[k]);
+if (missingEnv.length > 0) {
+  console.error(`[startup] Missing required environment variables: ${missingEnv.join(', ')}`);
+  process.exit(1);
+}
+
+// ── Fix 2: Ensure upload directories exist before any request is served ───────
+const UPLOAD_DIRS = ['originals', 'queries', 'protected'].map(d =>
+  path.join(__dirname, '../../../uploads', d)
+);
+UPLOAD_DIRS.forEach(dir => fs.mkdirSync(dir, { recursive: true }));
+console.log('[startup] Upload directories ensured:', UPLOAD_DIRS.map(d => path.relative(process.cwd(), d)).join(', '));
 
 fastify.register(fastifyCors, {
   origin: '*'
@@ -21,9 +38,13 @@ fastify.register(fastifyStatic, {
   prefix: '/uploads/'
 });
 
-// Import queues for status endpoint
+// ── Fix 3: Shared Redis connection — created once, reused everywhere ──────────
 const { Queue } = require('bullmq');
 const Redis = require('ioredis');
+
+const sharedRedis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+const protectQueue = new Queue('protect-queue', { connection: sharedRedis });
+const detectQueue  = new Queue('detect-queue',  { connection: sharedRedis });
 
 const uploadRoutes = require('./routes/upload');
 const detectRoutes = require('./routes/detect');
@@ -32,15 +53,11 @@ fastify.register(detectRoutes);
 
 fastify.get('/api/job/:jobId', async (request, reply) => {
   const { jobId } = request.params;
-  const connection = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
-  const protectQueue = new Queue('protect-queue', { connection });
-  const detectQueue = new Queue('detect-queue', { connection });
-  
-  let queueUsed = protectQueue;
+
+  // Reuse shared queues — no new Redis connection per request
   let job = await protectQueue.getJob(jobId);
   if (!job) {
     job = await detectQueue.getJob(jobId);
-    queueUsed = detectQueue;
   }
 
   if (!job) {
@@ -105,5 +122,20 @@ const start = async () => {
     process.exit(1);
   }
 };
+
+// ── Fix 4: Graceful shutdown — close Redis + DB pool cleanly ─────────────────
+const gracefulShutdown = async (signal) => {
+  fastify.log.info(`Received ${signal}. Shutting down gracefully...`);
+  await fastify.close();
+  await protectQueue.close();
+  await detectQueue.close();
+  await sharedRedis.quit();
+  await db.pool.end();
+  fastify.log.info('Shutdown complete.');
+  process.exit(0);
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT',  () => gracefulShutdown('SIGINT'));
 
 start();
