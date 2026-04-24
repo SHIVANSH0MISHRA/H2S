@@ -1,141 +1,133 @@
 require('dotenv').config();
 
-const fastify = require('fastify')({ logger: true });
-const fastifyMultipart = require('@fastify/multipart');
-const fastifyCors = require('@fastify/cors');
-const fastifyStatic = require('@fastify/static');
+const express = require('express');
+const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const db = require('./db/client');
+const { connectDB, mongoose } = require('./db/client');
+const Asset = require('./models/Asset');
+const Detection = require('./models/Detection');
 
-// ── Fix 1: Validate required environment variables ────────────────────────────
-const REQUIRED_ENV = ['DATABASE_URL', 'REDIS_URL'];
+const app = express();
+
+// Validate required env vars
+const REQUIRED_ENV = ['MONGODB_URI', 'REDIS_URL'];
 const missingEnv = REQUIRED_ENV.filter(k => !process.env[k]);
 if (missingEnv.length > 0) {
   console.error(`[startup] Missing required environment variables: ${missingEnv.join(', ')}`);
   process.exit(1);
 }
 
-// ── Fix 2: Ensure upload directories exist before any request is served ───────
+// Ensure upload directories exist
 const UPLOAD_DIRS = ['originals', 'queries', 'protected'].map(d =>
-  path.join(__dirname, '../../../uploads', d)
+  path.join(process.cwd(), 'uploads', d)
 );
 UPLOAD_DIRS.forEach(dir => fs.mkdirSync(dir, { recursive: true }));
 console.log('[startup] Upload directories ensured:', UPLOAD_DIRS.map(d => path.relative(process.cwd(), d)).join(', '));
 
-fastify.register(fastifyCors, {
-  origin: '*'
-});
+app.use(cors({ origin: '*' }));
+app.use(express.json());
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
-fastify.register(fastifyMultipart, {
-  limits: {
-    fileSize: 100 * 1024 * 1024 // 100MB
-  }
-});
-
-fastify.register(fastifyStatic, {
-  root: path.join(__dirname, '../../uploads'),
-  prefix: '/uploads/'
-});
-
-// ── Fix 3: Shared Redis connection — created once, reused everywhere ──────────
+// Shared Redis + Queues
 const { Queue } = require('bullmq');
 const Redis = require('ioredis');
 
 const sharedRedis = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
+// Enforce noeviction so BullMQ jobs are never silently dropped
+sharedRedis.once('ready', () => {
+  sharedRedis.config('SET', 'maxmemory-policy', 'noeviction').catch(err =>
+    console.warn('[Redis] Could not set maxmemory-policy:', err.message)
+  );
+});
 const protectQueue = new Queue('protect-queue', { connection: sharedRedis });
 const detectQueue  = new Queue('detect-queue',  { connection: sharedRedis });
 
+app.locals.protectQueue = protectQueue;
+app.locals.detectQueue = detectQueue;
+app.locals.sharedRedis = sharedRedis;
+
 const uploadRoutes = require('./routes/upload');
 const detectRoutes = require('./routes/detect');
-fastify.register(uploadRoutes);
-fastify.register(detectRoutes);
+app.use(uploadRoutes);
+app.use(detectRoutes);
 
-fastify.get('/api/job/:jobId', async (request, reply) => {
-  const { jobId } = request.params;
-
-  // Reuse shared queues — no new Redis connection per request
+app.get('/api/job/:jobId', async (req, res) => {
+  const { jobId } = req.params;
   let job = await protectQueue.getJob(jobId);
-  if (!job) {
-    job = await detectQueue.getJob(jobId);
-  }
-
-  if (!job) {
-    return reply.code(404).send({ error: 'Job not found' });
-  }
-
+  if (!job) job = await detectQueue.getJob(jobId);
+  if (!job) return res.status(404).json({ error: 'Job not found' });
   const state = await job.getState();
-  if (state === 'completed') {
-    return { status: state, result: job.returnvalue };
-  } else if (state === 'failed') {
-    return { status: state, error: job.failedReason };
-  } else {
-    return { status: state };
+  if (state === 'completed') return res.json({ status: state, result: job.returnvalue });
+  if (state === 'failed')    return res.json({ status: state, error: job.failedReason });
+  return res.json({ status: state });
+});
+
+app.get('/api/assets', async (req, res) => {
+  try {
+    const cachedAssets = await sharedRedis.get('cache:assets');
+    if (cachedAssets) {
+      console.log('Serving /api/assets from Redis cache');
+      return res.json(JSON.parse(cachedAssets));
+    }
+
+    console.log('Serving /api/assets from MongoDB');
+    const assets = await Asset.find({}).sort({ uploadedAt: -1 }).lean();
+    
+    await sharedRedis.set('cache:assets', JSON.stringify(assets), 'EX', 300);
+    return res.json(assets);
+  } catch (err) {
+    return res.status(500).json({ error: err.message });
   }
 });
 
-fastify.get('/api/assets', async (request, reply) => {
+app.get('/api/detections', async (req, res) => {
   try {
-    const { rows } = await db.query('SELECT * FROM assets ORDER BY uploaded_at DESC');
-    return rows;
-  } catch (err) {
-    return reply.code(500).send({ error: err.message });
-  }
-});
+    const cachedDetections = await sharedRedis.get('cache:detections');
+    if (cachedDetections) {
+      console.log('Serving /api/detections from Redis cache');
+      return res.json(JSON.parse(cachedDetections));
+    }
 
-fastify.get('/api/detections', async (request, reply) => {
-  try {
-    const { rows } = await db.query(`
-      SELECT d.*, a.filename as matched_filename, a.file_type
-      FROM detections d 
-      LEFT JOIN assets a ON d.matched_asset_id = a.id 
-      ORDER BY d.detected_at DESC
-    `);
-    return rows;
+    console.log('Serving /api/detections from MongoDB');
+    const detections = await Detection.find({})
+      .populate('matchedAsset', 'filename fileType')
+      .sort({ detectedAt: -1 })
+      .lean();
+
+    await sharedRedis.set('cache:detections', JSON.stringify(detections), 'EX', 300);
+    return res.json(detections);
   } catch (err) {
-    return reply.code(500).send({ error: err.message });
+    return res.status(500).json({ error: err.message });
   }
 });
 
 const start = async () => {
   try {
-    // Ensure DB connection with retries for docker robustness
-    let retries = 5;
-    while (retries > 0) {
-      try {
-        await db.query('SELECT 1');
-        break;
-      } catch (err) {
-        retries -= 1;
-        fastify.log.info(`Waiting for PostgreSQL... ${retries} retries left`);
-        await new Promise(resolve => setTimeout(resolve, 3000));
-        if (retries === 0) throw err;
-      }
-    }
-    fastify.log.info('Connected to PostgreSQL');
-
+    await connectDB();
     const port = process.env.PORT || 3001;
-    await fastify.listen({ port, host: '0.0.0.0' });
-    fastify.log.info(`Server listening on ${port}`);
+    const server = app.listen(port, '0.0.0.0', () => {
+      console.log(`Server listening on ${port}`);
+    });
+    
+    const gracefulShutdown = async (signal) => {
+      console.log(`Received ${signal}. Shutting down gracefully...`);
+      server.close();
+      await protectQueue.close();
+      await detectQueue.close();
+      await sharedRedis.quit();
+      await mongoose.disconnect();
+      console.log('Shutdown complete.');
+      process.exit(0);
+    };
+
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT',  () => gracefulShutdown('SIGINT'));
+
   } catch (err) {
-    fastify.log.error(err);
+    console.error(err);
     process.exit(1);
   }
 };
-
-// ── Fix 4: Graceful shutdown — close Redis + DB pool cleanly ─────────────────
-const gracefulShutdown = async (signal) => {
-  fastify.log.info(`Received ${signal}. Shutting down gracefully...`);
-  await fastify.close();
-  await protectQueue.close();
-  await detectQueue.close();
-  await sharedRedis.quit();
-  await db.pool.end();
-  fastify.log.info('Shutdown complete.');
-  process.exit(0);
-};
-
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
-process.on('SIGINT',  () => gracefulShutdown('SIGINT'));
 
 start();

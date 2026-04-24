@@ -53,6 +53,8 @@ const detectWorker = new Worker('detect-queue', async job => {
     });
     
     await detection.save();
+    
+    await redis.del('cache:detections');
 
     return {
       matchedAssetId,

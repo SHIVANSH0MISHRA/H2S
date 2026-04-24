@@ -1,37 +1,34 @@
+const express = require('express');
+const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
-const util = require('util');
-const { pipeline } = require('stream');
-const pump = util.promisify(pipeline);
-const { Queue } = require('bullmq');
-const Redis = require('ioredis');
 
-async function uploadRoutes(fastify, options) {
-  // Create queue lazily inside route or globally
-  const connection = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
-  const protectQueue = new Queue('protect-queue', { connection });
+const router = express.Router();
 
-  fastify.post('/api/protect', async (request, reply) => {
-    const data = await request.file();
-    if (!data) {
-      return reply.code(400).send({ error: 'No file uploaded' });
-    }
+const storage = multer.diskStorage({
+  destination: function (req, file, cb) {
+    cb(null, path.join(process.cwd(), 'uploads', 'originals'))
+  },
+  filename: function (req, file, cb) {
+    cb(null, file.originalname)
+  }
+});
+const upload = multer({ storage: storage, limits: { fileSize: 100 * 1024 * 1024 } });
 
-    const filename = data.filename;
-    const isVideo = /\.(mp4|mov|avi|webm)$/i.test(filename);
-    const savePath = path.join(__dirname, '../../../uploads/originals', filename);
+router.post('/api/protect', upload.single('file'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-    await pump(data.file, fs.createWriteStream(savePath));
+  const filename = req.file.originalname;
+  const isVideo = /\.(mp4|mov|avi|webm)$/i.test(filename);
+  const savePath = req.file.path;
 
-    const job = await protectQueue.add('protect', {
-      filePath: savePath,
-      userId: 'demo_user',
-      filename,
-      isVideo
-    });
-
-    return { jobId: job.id, status: 'pending' };
+  const job = await req.app.locals.protectQueue.add('protect', {
+    filePath: savePath,
+    userId: 'demo_user',
+    filename,
+    isVideo
   });
-}
 
-module.exports = uploadRoutes;
+  return res.json({ jobId: job.id, status: 'pending' });
+});
+
+module.exports = router;

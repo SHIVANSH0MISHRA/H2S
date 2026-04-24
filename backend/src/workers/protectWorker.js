@@ -48,7 +48,7 @@ const protectWorker = new Worker('protect-queue', async job => {
       
       const ext = isVideo ? '.png' : (path.extname(filename) || '.png');
       const frameFilename = isVideo ? `${path.basename(filename, path.extname(filename))}_frame${count}${ext}` : filename;
-      const protectedPathAbsolute = path.join(__dirname, '../../../uploads/protected', frameFilename);
+      const protectedPathAbsolute = path.join(process.cwd(), 'uploads', 'protected', frameFilename);
       
       await fs.writeFile(protectedPathAbsolute, watermarkedBuffer);
       
@@ -66,6 +66,7 @@ const protectWorker = new Worker('protect-queue', async job => {
       count++;
     }
 
+    await redis.del('cache:assets');
     return isVideo ? results : results[0];
   } catch (err) {
     console.error('ProtectWorker Error:', err);
