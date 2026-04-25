@@ -1,25 +1,25 @@
 const express = require('express');
 const multer = require('multer');
 const path = require('path');
+const auth = require('../middleware/auth');
 
 const router = express.Router();
 
 const storage = multer.diskStorage({
-  destination: function (req, file, cb) {
-    cb(null, path.join(process.cwd(), 'uploads', 'queries'))
-  },
-  filename: function (req, file, cb) {
-    cb(null, file.originalname)
-  }
+  destination: (req, file, cb) => cb(null, path.join(process.cwd(), 'uploads', 'queries')),
+  filename:    (req, file, cb) => cb(null, `${Date.now()}_${file.originalname}`)
 });
-const upload = multer({ storage: storage, limits: { fileSize: 100 * 1024 * 1024 } });
+const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024 } });
 
-router.post('/api/detect', upload.single('file'), async (req, res) => {
+router.post('/api/detect', auth, upload.single('file'), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-  const savePath = req.file.path;
-
-  const job = await req.app.locals.detectQueue.add('detect', { filePath: savePath });
+  const job = await req.app.locals.detectQueue.add('detect', {
+    filePath:        req.file.path,
+    queryFilename:   req.file.originalname,
+    detectorUserId:  req.user.userId,
+    detectorUsername: req.user.username,
+  });
 
   return res.json({ jobId: job.id, status: 'pending' });
 });

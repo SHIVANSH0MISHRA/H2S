@@ -1,6 +1,8 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { useAuth } from '@/context/AuthContext';
+import RequireAuth from '@/components/RequireAuth';
 import UploadZone from '@/components/UploadZone';
 import StatusBadge from '@/components/StatusBadge';
 import { Download, Hash, Loader2 } from 'lucide-react';
@@ -8,7 +10,8 @@ import { Download, Hash, Loader2 } from 'lucide-react';
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 const card = { background: 'rgba(0,30,24,0.65)', border: '1px solid rgba(0,210,160,0.2)', backdropFilter: 'blur(10px)' };
 
-export default function ProtectPage() {
+function ProtectPageInner() {
+  const { authHeaders } = useAuth();
   const [jobId, setJobId]   = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [result, setResult] = useState<any>(null);
@@ -17,7 +20,7 @@ export default function ProtectPage() {
     try {
       const fd = new FormData(); fd.append('file', file);
       setStatus('pending'); setJobId(null); setResult(null);
-      const res = await axios.post(`${API_URL}/api/protect`, fd);
+      const res = await axios.post(`${API_URL}/api/protect`, fd, { headers: authHeaders() });
       setJobId(res.data.jobId);
     } catch { setStatus('failed'); }
   };
@@ -27,7 +30,7 @@ export default function ProtectPage() {
     if (jobId && status !== 'completed' && status !== 'failed') {
       t = setInterval(async () => {
         try {
-          const res = await axios.get(`${API_URL}/api/job/${jobId}`);
+          const res = await axios.get(`${API_URL}/api/job/${jobId}`, { headers: authHeaders() });
           setStatus(res.data.status);
           if (res.data.status === 'completed') setResult(res.data.result);
         } catch {}
@@ -75,7 +78,7 @@ export default function ProtectPage() {
               <div className="space-y-2">
                 {results.map((r: any, i: number) => (
                   <a key={i} href={`${API_URL}${r.watermarkedPath}`} target="_blank" rel="noreferrer"
-                    className="btn-amber flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-bold uppercase tracking-wider"
+                    className="flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-bold uppercase tracking-wider transition-all"
                     style={{ background: 'rgba(245,158,11,0.06)', border: '1px solid rgba(245,158,11,0.25)', color: '#d4f5ef', fontFamily: 'Rajdhani' }}>
                     <Download className="w-4 h-4" style={{ color: '#f59e0b' }} />
                     {Array.isArray(result) ? `Protected Frame ${i + 1}` : 'Download Protected Asset'}
@@ -84,7 +87,7 @@ export default function ProtectPage() {
               </div>
             </div>
             <button onClick={() => { setResult(null); setStatus(null); setJobId(null); }}
-              className="btn-ghost w-full mt-2 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all"
+              className="w-full mt-2 py-2 text-xs font-bold uppercase tracking-widest rounded-lg transition-all"
               style={{ color: 'rgba(180,240,220,0.5)', border: '1px solid rgba(0,210,160,0.18)', background: 'transparent', fontFamily: 'Share Tech Mono' }}>
               Protect another asset
             </button>
@@ -93,4 +96,8 @@ export default function ProtectPage() {
       </div>
     </div>
   );
+}
+
+export default function ProtectPage() {
+  return <RequireAuth><ProtectPageInner /></RequireAuth>;
 }
