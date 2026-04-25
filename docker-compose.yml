@@ -1,22 +1,19 @@
 version: '3.8'
 
 services:
-  postgres:
-    image: postgres:15
-    environment:
-      POSTGRES_DB: vaultmark
-      POSTGRES_USER: vaultmark
-      POSTGRES_PASSWORD: vaultmark
+
+  mongo:
+    image: mongo:6
     ports:
-      - "5432:5432"
+      - "27017:27017"
     volumes:
-      - pgdata:/var/lib/postgresql/data
-      - ./backend/src/db/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+      - mongodata:/data/db
     networks:
       - vaultmark-network
 
   redis:
-    image: redis:7-alpine
+    image: redis
+    command: redis-server --maxmemory-policy noeviction
     ports:
       - "6379:6379"
     networks:
@@ -28,11 +25,11 @@ services:
     ports:
       - "3001:3001"
     environment:
-      DATABASE_URL: postgresql://vaultmark:vaultmark@postgres:5432/vaultmark
+      MONGODB_URI: mongodb://mongo:27017/vaultmark
       REDIS_URL: redis://redis:6379
       PORT: 3001
     depends_on:
-      - postgres
+      - mongo
       - redis
     volumes:
       - ./uploads:/usr/src/app/uploads
@@ -56,4 +53,4 @@ networks:
     driver: bridge
 
 volumes:
-  pgdata:
+  mongodata:

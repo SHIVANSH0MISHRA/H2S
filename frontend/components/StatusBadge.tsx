@@ -1,17 +1,19 @@
 import React from 'react';
 
+const cfg: Record<string, { bg: string; color: string; border: string; dot: string }> = {
+  pending:    { bg: 'rgba(245,158,11,0.1)',  color: '#f59e0b', border: 'rgba(245,158,11,0.3)', dot: '#f59e0b' },
+  processing: { bg: 'rgba(0,210,160,0.1)',   color: '#00d2a0', border: 'rgba(0,210,160,0.3)',  dot: '#00d2a0' },
+  completed:  { bg: 'rgba(0,210,160,0.1)',   color: '#00d2a0', border: 'rgba(0,210,160,0.3)',  dot: '#00d2a0' },
+  failed:     { bg: 'rgba(239,68,68,0.1)',   color: '#ef4444', border: 'rgba(239,68,68,0.3)',  dot: '#ef4444' },
+};
+
 export default function StatusBadge({ status }: { status: string }) {
-  const colors: Record<string, string> = {
-    pending: 'bg-yellow-500/20 text-yellow-500 border-yellow-500/50',
-    processing: 'bg-blue-500/20 text-blue-500 border-blue-500/50',
-    completed: 'bg-green-500/20 text-green-500 border-green-500/50',
-    failed: 'bg-red-500/20 text-red-500 border-red-500/50',
-  };
-
-  const className = colors[status?.toLowerCase()] || colors.pending;
-
+  const s = cfg[status?.toLowerCase()] || cfg.pending;
+  const isPulsing = status === 'processing';
   return (
-    <span className={`px-2 py-1 rounded text-xs font-mono font-bold border uppercase tracking-wider ${className}`}>
+    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold uppercase tracking-widest border"
+      style={{ background: s.bg, color: s.color, border: `1px solid ${s.border}`, fontFamily: 'Share Tech Mono, monospace' }}>
+      <span className="w-1.5 h-1.5 rounded-full" style={{ background: s.dot, boxShadow: `0 0 6px ${s.dot}`, animation: isPulsing ? 'blink 1s infinite' : undefined }}></span>
       {status || 'pending'}
     </span>
   );

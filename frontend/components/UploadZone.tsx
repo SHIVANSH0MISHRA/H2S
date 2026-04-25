@@ -3,35 +3,34 @@ import React, { useCallback } from 'react';
 import { useDropzone } from 'react-dropzone';
 import { UploadCloud } from 'lucide-react';
 
-interface Props {
-  onUpload: (file: File) => void;
-  isLoading?: boolean;
-}
+interface Props { onUpload: (file: File) => void; isLoading?: boolean; }
 
 export default function UploadZone({ onUpload, isLoading }: Props) {
-  const onDrop = useCallback((acceptedFiles: File[]) => {
-    if (acceptedFiles.length > 0) {
-      onUpload(acceptedFiles[0]);
-    }
-  }, [onUpload]);
-
-  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop });
+  const onDrop = useCallback((files: File[]) => { if (files.length > 0) onUpload(files[0]); }, [onUpload]);
+  const { getRootProps, getInputProps, isDragActive } = useDropzone({ onDrop, disabled: isLoading });
 
   return (
-    <div
-      {...getRootProps()}
-      className={`border-2 border-dashed rounded-lg p-12 text-center cursor-pointer transition-all duration-300 ${
-        isDragActive ? 'border-accent bg-accent/10' : 'border-card hover:border-accent/50 hover:bg-card-hover'
-      } ${isLoading ? 'opacity-50 pointer-events-none' : ''}`}
-    >
+    <div {...getRootProps()} className="rounded-xl p-12 text-center cursor-pointer transition-all duration-200 border-2 border-dashed"
+      style={{
+        borderColor: isDragActive ? '#00d2a0' : 'rgba(0,210,160,0.3)',
+        background: isDragActive ? 'rgba(0,210,160,0.08)' : 'rgba(0,210,160,0.03)',
+        boxShadow: isDragActive ? '0 0 30px rgba(0,210,160,0.15) inset' : 'none',
+        opacity: isLoading ? 0.5 : 1,
+        pointerEvents: isLoading ? 'none' : 'auto',
+      }}>
       <input {...getInputProps()} />
-      <UploadCloud className="mx-auto h-12 w-12 text-accent mb-4 animate-bounce" />
+      <div className="w-12 h-12 rounded-xl mx-auto mb-4 flex items-center justify-center transition-all"
+        style={{ background: isDragActive ? '#00d2a0' : 'rgba(0,210,160,0.1)', border: `1px solid ${isDragActive ? '#00d2a0' : 'rgba(0,210,160,0.3)'}` }}>
+        <UploadCloud className="w-6 h-6" style={{ color: isDragActive ? '#020d0f' : '#00d2a0' }} />
+      </div>
       {isDragActive ? (
-        <p className="font-mono text-accent">Drop the asset here...</p>
+        <p className="font-bold uppercase tracking-widest text-sm" style={{ color: '#00d2a0', fontFamily: 'Rajdhani' }}>Drop it here</p>
       ) : (
         <div>
-          <p className="font-mono mb-2 text-lg">Drag & drop your asset here, or click to browse.</p>
-          <p className="text-sm text-gray-500">Supports JPG, PNG, MP4, MOV</p>
+          <p className="font-bold text-sm mb-1 uppercase tracking-wider" style={{ color: '#d4f5ef', fontFamily: 'Rajdhani' }}>
+            Drag & drop your file, or <span style={{ color: '#00d2a0' }}>browse</span>
+          </p>
+          <p className="text-xs" style={{ color: 'rgba(180,240,220,0.4)', fontFamily: 'Share Tech Mono' }}>JPG, PNG, MP4, MOV — up to 100MB</p>
         </div>
       )}
     </div>

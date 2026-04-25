@@ -1,30 +1,27 @@
+const express = require('express');
+const multer = require('multer');
 const path = require('path');
-const fs = require('fs');
-const util = require('util');
-const { pipeline } = require('stream');
-const pump = util.promisify(pipeline);
-const { Queue } = require('bullmq');
-const Redis = require('ioredis');
+const auth = require('../middleware/auth');
 
-async function detectRoutes(fastify, options) {
-  const connection = new Redis(process.env.REDIS_URL, { maxRetriesPerRequest: null });
-  const detectQueue = new Queue('detect-queue', { connection });
+const router = express.Router();
 
-  fastify.post('/api/detect', async (request, reply) => {
-    const data = await request.file();
-    if (!data) {
-      return reply.code(400).send({ error: 'No file uploaded' });
-    }
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, path.join(process.cwd(), 'uploads', 'queries')),
+  filename:    (req, file, cb) => cb(null, `${Date.now()}_${file.originalname}`)
+});
+const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024 } });
 
-    const filename = data.filename;
-    const savePath = path.join(__dirname, '../../../uploads/queries', filename);
+router.post('/api/detect', auth, upload.single('file'), async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
-    await pump(data.file, fs.createWriteStream(savePath));
-
-    const job = await detectQueue.add('detect', { filePath: savePath });
-
-    return { jobId: job.id, status: 'pending' };
+  const job = await req.app.locals.detectQueue.add('detect', {
+    filePath:        req.file.path,
+    queryFilename:   req.file.originalname,
+    detectorUserId:  req.user.userId,
+    detectorUsername: req.user.username,
   });
-}
 
-module.exports = detectRoutes;
+  return res.json({ jobId: job.id, status: 'pending' });
+});
+
+module.exports = router;
