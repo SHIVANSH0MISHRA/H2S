@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 
 const detectionSchema = new mongoose.Schema({
+  userId:          { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
   queryFilename:   { type: String, required: true },
   matchedAsset:    { type: mongoose.Schema.Types.ObjectId, ref: 'Asset', default: null },
   confidenceScore: { type: Number },

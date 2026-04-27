@@ -28,6 +28,9 @@ services:
       MONGODB_URI: mongodb://mongo:27017/vaultmark
       REDIS_URL: redis://redis:6379
       PORT: 3001
+      JWT_ACCESS_SECRET: 67c0c6bb344c5ac33537728165007b103f85cd7f28ca98d94ed5488ad76eb89cae645230590c7c6e9b2eb436304d6944
+      JWT_REFRESH_SECRET: 5b1542e293a8d01644057b2495c45771ccd5b86ad3c037d0c5d079926e74d06280a0ab64f60e3014524fd11548d7608d
+      CORS_ORIGIN: http://localhost:3000
     depends_on:
       - mongo
       - redis

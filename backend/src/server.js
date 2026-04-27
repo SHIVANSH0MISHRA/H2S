@@ -28,7 +28,8 @@ if (missingEnv.length > 0) {
 });
 console.log('[startup] Upload directories ensured: uploads/originals, uploads/queries, uploads/protected');
 
-app.use(cors({ origin: '*' }));
+// Issue #7 — restrict CORS to known frontend origin (set CORS_ORIGIN in env)
+app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:3000' }));
 app.use(express.json());
 app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
 
@@ -83,7 +84,8 @@ app.get('/api/detections', auth, async (req, res) => {
   try {
     const cached = await sharedRedis.get(`cache:detections:${req.user.userId}`);
     if (cached) return res.json(JSON.parse(cached));
-    const detections = await Detection.find({})
+    // Issue #2 — filter by userId so users only see their own detections
+    const detections = await Detection.find({ userId: req.user.userId })
       .populate('matchedAsset', 'filename fileType userId')
       .sort({ detectedAt: -1 })
       .lean();

@@ -1,18 +1,35 @@
 const express = require('express');
 const router = express.Router();
+const rateLimit = require('express-rate-limit');
 const User = require('../models/User');
 const { signAccess, issueRefreshToken, rotateRefreshToken } = require('../lib/jwt');
 
-router.post('/api/auth/register', async (req, res) => {
+// Issue #4 — brute-force protection: max 20 auth requests per IP per 15 minutes
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later.' },
+});
+
+// Issue #11 — username validation: 3-30 chars, letters/numbers/underscores only
+const USERNAME_RE = /^[a-z0-9_]{3,30}$/;
+
+router.post('/api/auth/register', authLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) return res.status(400).json({ error: 'username and password required' });
+
+    const normalised = username.toLowerCase();
+    if (!USERNAME_RE.test(normalised))
+      return res.status(400).json({ error: 'Username must be 3-30 characters (letters, numbers, underscores)' });
     if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
 
-    const exists = await User.findOne({ username: username.toLowerCase() });
+    const exists = await User.findOne({ username: normalised });
     if (exists) return res.status(409).json({ error: 'Username already taken' });
 
-    const user = await User.create({ username, password });
+    const user = await User.create({ username: normalised, password });
     const accessToken  = signAccess({ userId: user._id, username: user.username });
     const refreshToken = await issueRefreshToken(user._id);
 
@@ -22,7 +39,7 @@ router.post('/api/auth/register', async (req, res) => {
   }
 });
 
-router.post('/api/auth/login', async (req, res) => {
+router.post('/api/auth/login', authLimiter, async (req, res) => {
   try {
     const { username, password } = req.body;
     if (!username || !password) return res.status(400).json({ error: 'username and password required' });
@@ -42,7 +59,7 @@ router.post('/api/auth/login', async (req, res) => {
   }
 });
 
-router.post('/api/auth/refresh', async (req, res) => {
+router.post('/api/auth/refresh', authLimiter, async (req, res) => {
   try {
     const { refreshToken } = req.body;
     if (!refreshToken) return res.status(400).json({ error: 'refreshToken required' });
@@ -55,7 +72,8 @@ router.post('/api/auth/refresh', async (req, res) => {
     if (!user) return res.status(401).json({ error: 'User not found' });
 
     const accessToken = signAccess({ userId: user._id, username: user.username });
-    return res.json({ accessToken, refreshToken: result.newToken });
+    // Issue #10 — include username & userId so the frontend never needs to decode the JWT payload
+    return res.json({ accessToken, refreshToken: result.newToken, username: user.username, userId: user._id });
   } catch (err) {
     return res.status(500).json({ error: err.message });
   }
