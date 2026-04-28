@@ -17,9 +17,14 @@ async function issueRefreshToken(userId) {
 }
 
 async function rotateRefreshToken(oldToken) {
-  const record = await RefreshToken.findOne({ token: oldToken, revoked: false });
-  if (!record || record.expiresAt < new Date()) return null;
-  await RefreshToken.updateOne({ _id: record._id }, { revoked: true });
+  // Atomic findOneAndUpdate prevents TOCTOU race where two concurrent
+  // requests both see revoked:false and both get issued new tokens.
+  const record = await RefreshToken.findOneAndUpdate(
+    { token: oldToken, revoked: false, expiresAt: { $gt: new Date() } },
+    { revoked: true },
+    { new: false }
+  );
+  if (!record) return null;
   const newToken = await issueRefreshToken(record.userId);
   return { newToken, userId: record.userId };
 }

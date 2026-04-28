@@ -35,25 +35,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [alerts, setAlerts] = useState<TheftAlert[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
+  // Fix #5 — mutable ref always holds the latest token so WS onclose never reads a stale closure
+  const accessTokenRef = useRef<string | null>(null);
 
-  // Persist refresh token in localStorage only
   const saveSession = (at: string, rt: string, u: User) => {
     setAccessToken(at);
+    accessTokenRef.current = at;   // keep ref in sync with state
     setUser(u);
     localStorage.setItem('vm_rt', rt);
   };
 
   const clearSession = () => {
     setAccessToken(null);
+    accessTokenRef.current = null;
     setUser(null);
     localStorage.removeItem('vm_rt');
     wsRef.current?.close();
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
   };
 
+  // Fix #6 — derive exact timer from the JWT exp claim; never hardcode 840s
   const scheduleRefresh = useCallback((at: string) => {
     if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    // Refresh 60s before expiry (access token = 15min = 900s)
+
+    let delay = (900 - 60) * 1000; // sensible fallback if decode fails
+    try {
+      const payload = JSON.parse(atob(at.split('.')[1]));
+      if (payload.exp) {
+        delay = Math.max(payload.exp * 1000 - Date.now() - 60_000, 0);
+      }
+    } catch { /* keep fallback */ }
+
     refreshTimerRef.current = setTimeout(async () => {
       const rt = localStorage.getItem('vm_rt');
       if (!rt) return;
@@ -61,15 +73,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const res = await axios.post(`${API_URL}/api/auth/refresh`, { refreshToken: rt });
         const newAt = res.data.accessToken;
         const newRt = res.data.refreshToken;
-        setAccessToken(newAt);
-        localStorage.setItem('vm_rt', newRt);
+        // Fix #10 — /refresh now returns username & userId; no manual atob() decode needed
+        const u: User = { userId: String(res.data.userId), username: res.data.username };
+        saveSession(newAt, newRt, u);
         scheduleRefresh(newAt);
       } catch {
         clearSession();
       }
-    }, (900 - 60) * 1000);
+    }, delay);
   }, []);
 
+  // Fix #5 — no longer depends on accessToken state; uses ref so no stale closures
   const connectWS = useCallback((at: string, u: User) => {
     if (wsRef.current) wsRef.current.close();
     const ws = new WebSocket(WS_URL);
@@ -86,35 +100,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch { }
     };
 
-    ws.onclose = () => {
-      // Reconnect after 3s if still logged in
+    ws.onclose = (event) => {
+      // Fix #8 — bail immediately on auth failure so we don't loop with a bad token
+      if (event.code === 4001) return;
+
+      // Fix #5 — read the latest token from ref, not the closed-over `at`
       setTimeout(() => {
         const rt = localStorage.getItem('vm_rt');
-        if (rt && accessToken) connectWS(accessToken, u);
+        const currentToken = accessTokenRef.current;
+        if (rt && currentToken) connectWS(currentToken, u);
       }, 3000);
     };
-  }, [accessToken]);
+  }, []); // Fix #5 — empty deps: ref is used instead of accessToken state
 
-  // Restore session from refresh token on mount
+  // Fix #9 — scheduleRefresh and connectWS listed as deps (both are stable useCallbacks)
   useEffect(() => {
     const rt = localStorage.getItem('vm_rt');
     if (!rt) return;
     axios.post(`${API_URL}/api/auth/refresh`, { refreshToken: rt })
       .then(res => {
         const at = res.data.accessToken;
-        const u = { userId: res.data.userId ?? '', username: res.data.username ?? '' };
-        // username might not be in refresh response — decode from JWT payload
-        try {
-          const payload = JSON.parse(atob(at.split('.')[1]));
-          u.userId = payload.userId;
-          u.username = payload.username;
-        } catch { }
+        // Fix #10 — server returns username & userId directly; no atob() workaround
+        const u: User = { userId: String(res.data.userId), username: res.data.username };
         saveSession(at, res.data.refreshToken, u);
         scheduleRefresh(at);
         connectWS(at, u);
       })
       .catch(() => localStorage.removeItem('vm_rt'));
-  }, []);
+  }, [scheduleRefresh, connectWS]);
 
   const login = async (username: string, password: string) => {
     const res = await axios.post(`${API_URL}/api/auth/login`, { username, password });
@@ -125,11 +138,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const register = async (username: string, password: string) => {
-    const res = await axios.post(`${API_URL}/api/auth/register`, { username, password });
-    const u = { userId: String(res.data.userId), username: res.data.username };
-    saveSession(res.data.accessToken, res.data.refreshToken, u);
-    scheduleRefresh(res.data.accessToken);
-    connectWS(res.data.accessToken, u);
+    try {
+      const res = await axios.post(`${API_URL}/api/auth/register`, { username, password });
+      const u = { userId: String(res.data.userId), username: res.data.username };
+      saveSession(res.data.accessToken, res.data.refreshToken, u);
+      scheduleRefresh(res.data.accessToken);
+      connectWS(res.data.accessToken, u);
+    } catch (err: any) {
+      throw err; // re-throw so the login page can display the error
+    }
   };
 
   const logout = async () => {
